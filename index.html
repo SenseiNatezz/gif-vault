@@ -285,6 +285,8 @@
     } else if (host === 'imgur.com' || host === 'i.imgur.com') {
       const m = path.match(/^\/([A-Za-z0-9]{5,8})(?:\.(?:gifv|gif|mp4|webm))?$/);
       if (m) media = `https://i.imgur.com/${m[1]}.gif`;
+    } else if (host === 't.co') {
+      return { link, media: '', host, error: "That's a shortened Twitter link. Open the post and use Share → Copy link instead." };
     } else if (/^(?:mobile\.)?(?:twitter|x|fxtwitter|vxtwitter|fixupx)\.com$/.test(host)) {
       const m = path.match(/\/status(?:es)?\/(\d+)/);
       if (m) return { link, media: '', host: 'x.com', tweetId: m[1] };
@@ -513,6 +515,7 @@
     save.disabled = !pending;
     save.textContent = pending && (pending.tweetId || pending.videoUrl) ? 'Make GIF' : 'Save';
     if (!pending) { box.textContent = $('addUrl').value.trim() ? "That doesn't look like a link" : 'The preview shows up here'; return; }
+    if (pending.error) { box.textContent = pending.error; save.disabled = true; return; }
     if (pending.tweetId) {
       box.textContent = 'Finding the GIF in that post…';
       save.disabled = true;
@@ -751,7 +754,23 @@
   // ---------- Boot ----------
   render();
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    // When a new version is published, switch to it automatically.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading || busy) return;
+      reloading = true;
+      location.reload();
+    });
+    window.addEventListener('load', async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('sw.js');
+        // Home-screen apps can stay open for days; look for updates each time it's reopened.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      } catch {}
+    });
   }
 })();
 </script>
