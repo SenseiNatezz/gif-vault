@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121016">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GIF Vault">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<title>GIF Vault</title>
+<style>
+  :root {
+    --bg: #121016;
+    --panel: #1c1922;
+    --panel-2: #26222e;
+    --line: #34303d;
+    --text: #f4f1f8;
+    --muted: #a39cb0;
+    --accent: #ff4f9a;
+    --accent-2: #8a5cff;
+    --danger: #ff5b5b;
+    --radius: 16px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    padding-bottom: calc(96px + var(--safe-bottom));
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; }
+
+  header {
+    position: sticky; top: 0; z-index: 5;
+    padding: calc(12px + var(--safe-top)) 16px 10px;
+    background: linear-gradient(var(--bg) 75%, rgba(18,16,22,0));
+  }
+  .titlebar { display: flex; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -0.5px; }
+  h1 span {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .count { color: var(--muted); font-size: 14px; margin-left: 8px; font-weight: 500; }
+  .icon-btn {
+    width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+    background: var(--panel); font-size: 20px;
+  }
+  .search {
+    margin-top: 10px; width: 100%; padding: 11px 14px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line); outline: none;
+  }
+  .search:focus { border-color: var(--accent-2); }
+
+  main { padding: 4px 12px; }
+  .grid { columns: 2; column-gap: 8px; }
+  @media (min-width: 560px) { .grid { columns: 3; } }
+  @media (min-width: 900px) { .grid { columns: 4; } }
+  .tile {
+    display: block; width: 100%; margin: 0 0 8px; break-inside: avoid;
+    border-radius: 12px; overflow: hidden; background: var(--panel); position: relative; padding: 0;
+  }
+  .tile img { display: block; width: 100%; height: auto; min-height: 80px; }
+  .tile .tags {
+    position: absolute; left: 6px; bottom: 6px; right: 6px; display: flex; flex-wrap: wrap; gap: 4px;
+    pointer-events: none;
+  }
+  .chip {
+    font-size: 11px; padding: 2px 7px; border-radius: 999px;
+    background: rgba(0,0,0,.6); color: #fff; backdrop-filter: blur(4px);
+  }
+  .fallback {
+    min-height: 110px; display: grid; place-items: center; text-align: center; padding: 14px;
+    color: var(--muted); font-size: 13px; word-break: break-all;
+  }
+  .fallback b { display: block; color: var(--text); font-size: 22px; margin-bottom: 4px; }
+
+  .empty { text-align: center; color: var(--muted); padding: 60px 24px; }
+  .empty .big { font-size: 56px; margin-bottom: 8px; }
+  .empty h2 { color: var(--text); margin: 0 0 6px; font-size: 20px; }
+
+  .fab {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(20px + var(--safe-bottom)); z-index: 6;
+    padding: 15px 26px; border-radius: 999px; font-weight: 700; font-size: 17px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: #fff;
+    box-shadow: 0 10px 30px rgba(138,92,255,.35);
+  }
+
+  /* Bottom sheets */
+  .scrim {
+    position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 20;
+    opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .scrim.open { opacity: 1; pointer-events: auto; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+    max-height: 92vh; overflow-y: auto; margin: 0 auto; max-width: 560px;
+    background: var(--panel); border-radius: 22px 22px 0 0;
+    padding: 10px 18px calc(18px + var(--safe-bottom));
+    transform: translateY(105%); transition: transform .25s cubic-bezier(.2,.8,.2,1);
+  }
+  .sheet.open { transform: translateY(0); }
+  .grabber { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 12px; }
+  .sheet h2 { margin: 0 0 12px; font-size: 20px; }
+  .row { display: flex; gap: 8px; }
+  .field {
+    width: 100%; padding: 12px 14px; border-radius: 12px; background: var(--panel-2);
+    border: 1px solid var(--line); outline: none; min-width: 0;
+  }
+  .field:focus { border-color: var(--accent-2); }
+  label.lbl { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
+  .btn {
+    padding: 13px 16px; border-radius: 12px; font-weight: 600; background: var(--panel-2);
+    border: 1px solid var(--line); white-space: nowrap;
+  }
+  .btn.primary {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2)); border: 0; color: #fff;
+  }
+  .btn.danger { color: var(--danger); }
+  .btn.block { width: 100%; }
+  .btn:disabled { opacity: .45; }
+  .preview {
+    margin-top: 12px; border-radius: 14px; overflow: hidden; background: var(--panel-2);
+    min-height: 140px; display: grid; place-items: center; color: var(--muted); font-size: 14px;
+  }
+  .preview img { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #000; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+  .actions .wide { grid-column: span 2; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 10px; word-break: break-all; }
+  .menu-list .btn { display: block; width: 100%; text-align: left; margin-bottom: 8px; }
+  .note { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+
+  .toast {
+    position: fixed; left: 50%; top: calc(14px + var(--safe-top)); z-index: 40;
+    transform: translate(-50%, -150%); transition: transform .25s;
+    background: #fff; color: #111; padding: 10px 16px; border-radius: 999px; font-weight: 600;
+    font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.35); max-width: 90vw; text-align: center;
+  }
+  .toast.show { transform: translate(-50%, 0); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="titlebar">
+    <h1><span>GIF Vault</span><span class="count" id="count"></span></h1>
+    <button class="icon-btn" id="menuBtn" aria-label="Menu">⋯</button>
+  </div>
+  <input class="search" id="search" type="search" placeholder="Search tags…" autocomplete="off">
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>
+    <div class="big">🎞️</div>
+    <h2>No GIFs yet</h2>
+    <p>Copy a GIF link (GIPHY, Tenor, Imgur, or any .gif URL), then tap <b>Add GIF</b>.</p>
+  </div>
+  <div class="empty" id="noResults" hidden>
+    <h2>No matches</h2>
+    <p>Nothing is tagged with that.</p>
+  </div>
+</main>
+
+<button class="fab" id="addBtn">＋ Add GIF</button>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- Add sheet -->
+<section class="sheet" id="addSheet" aria-label="Add a GIF">
+  <div class="grabber"></div>
+  <h2>Add a GIF</h2>
+  <div class="row">
+    <input class="field" id="addUrl" type="url" inputmode="url" placeholder="Paste a GIF link" autocomplete="off" autocapitalize="off" autocorrect="off">
+    <button class="btn" id="pasteBtn">Paste</button>
+  </div>
+  <div class="preview" id="addPreview">The preview shows up here</div>
+  <label class="lbl" for="addTags">Tags (optional, separate with commas)</label>
+  <input class="field" id="addTags" placeholder="e.g. lol, cat, yes" autocomplete="off" autocapitalize="off">
+  <div class="actions">
+    <button class="btn" id="addCancel">Cancel</button>
+    <button class="btn primary" id="addSave" disabled>Save</button>
+  </div>
+</section>
+
+<!-- Detail sheet -->
+<section class="sheet" id="detailSheet" aria-label="GIF">
+  <div class="grabber"></div>
+  <div class="preview" id="detailPreview"></div>
+  <div class="actions">
+    <button class="btn primary wide" id="smsBtn">💬 Send in Messages</button>
+    <button class="btn" id="shareBtn">Share…</button>
+    <button class="btn" id="copyBtn">Copy link</button>
+  </div>
+  <label class="lbl" for="detailTags">Tags</label>
+  <input class="field" id="detailTags" placeholder="Add tags, separated by commas" autocomplete="off" autocapitalize="off">
+  <div class="meta" id="detailMeta"></div>
+  <div class="actions">
+    <button class="btn danger" id="deleteBtn">Delete</button>
+    <button class="btn" id="detailClose">Done</button>
+  </div>
+</section>
+
+<!-- Menu sheet -->
+<section class="sheet" id="menuSheet" aria-label="Menu">
+  <div class="grabber"></div>
+  <h2>Backup</h2>
+  <p class="note">Your GIFs are saved only on this phone. Export a backup now and then so you don't lose them.</p>
+  <div class="menu-list">
+    <button class="btn" id="exportBtn">⬇️ Export backup</button>
+    <button class="btn" id="importBtn">⬆️ Import backup</button>
+    <button class="btn" id="menuClose">Close</button>
+  </div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- Storage ----------
+  const KEY = 'gifvault.v1';
+  let gifs = [];
+  try { gifs = JSON.parse(localStorage.getItem(KEY)) || []; } catch { gifs = []; }
+  const persist = () => localStorage.setItem(KEY, JSON.stringify(gifs));
+
+  // GIF files are kept in IndexedDB so they can be shared as real GIFs and shown offline.
+  const blobs = (() => {
+    let dbp;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('gifvault', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => {
+      const d = await db();
+      return new Promise((res, rej) => {
+        const t = d.transaction('blobs', mode);
+        const req = fn(t.objectStore('blobs'));
+        t.oncomplete = () => res(req && req.result);
+        t.onerror = () => rej(t.error);
+      });
+    };
+    return {
+      get: k => tx('readonly', s => s.get(k)).catch(() => undefined),
+      set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}),
+      del: k => tx('readwrite', s => s.delete(k)).catch(() => {}),
+    };
+  })();
+
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  // ---------- Link handling ----------
+  // Turn whatever was copied (page link, share text, direct file) into a playable GIF URL.
+  function resolve(raw) {
+    const found = String(raw || '').match(/https?:\/\/[^\s<>"']+/i);
+    if (!found) return null;
+    let url;
+    try { url = new URL(found[0]); } catch { return null; }
+    const link = url.href;
+    const host = url.hostname.replace(/^www\./, '');
+    const path = url.pathname;
+    let media = link;
+
+    if (/(^|\.)giphy\.com$/.test(host)) {
+      const m = path.match(/\/media\/(?:v1\.[^/]+\/)?([A-Za-z0-9]+)\//)
+        || path.match(/^\/([A-Za-z0-9]+)\.(?:gif|webp)$/)
+        || path.match(/^\/(?:gifs|embed|stickers|clips)\/(?:[^/]*-)?([A-Za-z0-9]+)/);
+      if (m) media = `https://media.giphy.com/media/${m[1]}/giphy.gif`;
+    } else if (host === 'tenor.com') {
+      // Tenor redirects "<page>.gif" to the GIF file itself.
+      if (path.startsWith('/view/') && !path.endsWith('.gif')) media = `https://tenor.com${path.replace(/\/$/, '')}.gif`;
+    } else if (host === 'imgur.com' || host === 'i.imgur.com') {
+      const m = path.match(/^\/([A-Za-z0-9]{5,8})(?:\.(?:gifv|gif|mp4|webm))?$/);
+      if (m) media = `https://i.imgur.com/${m[1]}.gif`;
+    }
+    return { link, media, host };
+  }
+
+  // Download the GIF so it can be shared as a file (works when the host allows it).
+  async function cacheBlob(item) {
+    // Tenor's page-link redirect blocks downloads; those GIFs are sent as links instead.
+    if (/^https:\/\/tenor\.com\//.test(item.media)) return null;
+    try {
+      const r = await fetch(item.media, { mode: 'cors' });
+      if (!r.ok) return null;
+      const blob = await r.blob();
+      if (!/^image\//.test(blob.type)) return null;
+      await blobs.set(item.id, blob);
+      return blob;
+    } catch { return null; }
+  }
+
+  const parseTags = s => [...new Set(String(s || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean))];
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // ---------- UI helpers ----------
+  const $ = id => document.getElementById(id);
+  const scrim = $('scrim');
+  let openSheet = null;
+
+  function showSheet(el) {
+    if (openSheet && openSheet !== el) openSheet.classList.remove('open');
+    openSheet = el;
+    el.classList.add('open');
+    scrim.classList.add('open');
+  }
+  function hideSheet() {
+    if (openSheet) openSheet.classList.remove('open');
+    openSheet = null;
+    scrim.classList.remove('open');
+    document.activeElement && document.activeElement.blur();
+  }
+  scrim.addEventListener('click', hideSheet);
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
+  }
+
+  const objectUrls = new Map();
+  async function blobUrl(id) {
+    if (objectUrls.has(id)) return objectUrls.get(id);
+    const b = await blobs.get(id);
+    if (!b) return null;
+    const u = URL.createObjectURL(b);
+    objectUrls.set(id, u);
+    return u;
+  }
+
+  // Image that falls back to the saved copy, then to a link card.
+  function gifImage(item, onFail) {
+    const img = new Image();
+    img.alt = item.tags.join(', ') || 'GIF';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    let triedBlob = false;
+    img.onerror = async () => {
+      if (!triedBlob) {
+        triedBlob = true;
+        const u = await blobUrl(item.id);
+        if (u) { img.src = u; return; }
+      }
+      onFail();
+    };
+    img.src = item.media;
+    return img;
+  }
+  function fallbackCard(item) {
+    const d = document.createElement('div');
+    d.className = 'fallback';
+    d.innerHTML = '<div><b>🔗</b></div>';
+    d.firstChild.append(item.host || 'link');
+    return d;
+  }
+
+  // ---------- Grid ----------
+  function render() {
+    const q = $('search').value.trim().toLowerCase();
+    const list = gifs
+      .filter(g => !q || g.tags.some(t => t.includes(q)) || (g.host || '').includes(q))
+      .sort((a, b) => (b.lastUsed || b.createdAt) - (a.lastUsed || a.createdAt));
+
+    const grid = $('grid');
+    grid.replaceChildren();
+    for (const item of list) {
+      const tile = document.createElement('button');
+      tile.className = 'tile';
+      tile.setAttribute('aria-label', 'Open GIF' + (item.tags.length ? ': ' + item.tags.join(', ') : ''));
+      const img = gifImage(item, () => img.replaceWith(fallbackCard(item)));
+      tile.append(img);
+      if (item.tags.length) {
+        const tags = document.createElement('div');
+        tags.className = 'tags';
+        for (const t of item.tags.slice(0, 3)) {
+          const c = document.createElement('span');
+          c.className = 'chip';
+          c.textContent = t;
+          tags.append(c);
+        }
+        tile.append(tags);
+      }
+      tile.addEventListener('click', () => openDetail(item.id));
+      grid.append(tile);
+    }
+    $('count').textContent = gifs.length ? gifs.length : '';
+    $('empty').hidden = gifs.length > 0;
+    $('noResults').hidden = !(gifs.length > 0 && list.length === 0);
+  }
+  $('search').addEventListener('input', render);
+
+  // ---------- Add ----------
+  let pending = null;
+
+  function updateAddPreview() {
+    pending = resolve($('addUrl').value);
+    const box = $('addPreview');
+    $('addSave').disabled = !pending;
+    if (!pending) { box.textContent = $('addUrl').value.trim() ? "That doesn't look like a link" : 'The preview shows up here'; return; }
+    const img = new Image();
+    img.alt = 'Preview';
+    img.onerror = () => { box.textContent = "Can't preview this one, but you can still save the link."; };
+    img.src = pending.media;
+    box.replaceChildren(img);
+  }
+
+  $('addBtn').addEventListener('click', () => {
+    $('addUrl').value = '';
+    $('addTags').value = '';
+    updateAddPreview();
+    showSheet($('addSheet'));
+  });
+  $('addUrl').addEventListener('input', updateAddPreview);
+  $('pasteBtn').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      $('addUrl').value = text.trim();
+      updateAddPreview();
+      if (!pending) toast("Your clipboard doesn't have a link");
+    } catch {
+      $('addUrl').focus();
+      toast('Long-press the box and tap Paste');
+    }
+  });
+  $('addCancel').addEventListener('click', hideSheet);
+  $('addSave').addEventListener('click', () => {
+    if (!pending) return;
+    const dupe = gifs.find(g => g.link === pending.link || g.media === pending.media);
+    if (dupe) { hideSheet(); toast('Already saved'); setTimeout(() => openDetail(dupe.id), 250); return; }
+    const item = {
+      id: uid(), link: pending.link, media: pending.media, host: pending.host,
+      tags: parseTags($('addTags').value), createdAt: Date.now(), lastUsed: 0, sent: 0,
+    };
+    gifs.push(item);
+    persist();
+    render();
+    hideSheet();
+    toast('Saved ✨');
+    cacheBlob(item);
+  });
+
+  // ---------- Detail ----------
+  let current = null;
+  let currentBlob = null;
+
+  async function openDetail(id) {
+    current = gifs.find(g => g.id === id);
+    if (!current) return;
+    currentBlob = null;
+    const box = $('detailPreview');
+    const img = gifImage(current, () => box.replaceChildren(fallbackCard(current)));
+    box.replaceChildren(img);
+    $('detailTags').value = current.tags.join(', ');
+    const added = new Date(current.createdAt).toLocaleDateString();
+    $('detailMeta').textContent = `Saved ${added}` + (current.sent ? ` · sent ${current.sent}×` : '') + ` · ${current.link}`;
+    showSheet($('detailSheet'));
+
+    // Have the file ready in memory before Share is tapped: iOS only opens
+    // the share sheet if it's called right away from the tap.
+    const item = current;
+    const blob = (await blobs.get(item.id)) || (await cacheBlob(item));
+    if (current === item) currentBlob = blob || null;
+  }
+
+  function markSent(item) {
+    item.sent = (item.sent || 0) + 1;
+    item.lastUsed = Date.now();
+    persist();
+    render();
+  }
+
+  $('smsBtn').addEventListener('click', () => {
+    if (!current) return;
+    markSent(current);
+    // iOS format for a new message with a prefilled body.
+    window.location.href = 'sms:&body=' + encodeURIComponent(current.link);
+  });
+
+  $('shareBtn').addEventListener('click', async () => {
+    if (!current) return;
+    const item = current;
+    if (currentBlob && navigator.canShare) {
+      const ext = (currentBlob.type.split('/')[1] || 'gif').replace('jpeg', 'jpg');
+      const file = new File([currentBlob], `${item.tags[0] || 'gif'}.${ext}`, { type: currentBlob.type || 'image/gif' });
+      if (navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); markSent(item); return; }
+        catch (e) { if (e.name === 'AbortError') return; }
+      }
+    }
+    if (navigator.share) {
+      try { await navigator.share({ url: item.link }); markSent(item); }
+      catch (e) { /* cancelled */ }
+      return;
+    }
+    copyLink(item);
+  });
+
+  async function copyLink(item) {
+    try { await navigator.clipboard.writeText(item.link); toast('Link copied'); }
+    catch { toast("Couldn't copy"); }
+  }
+  $('copyBtn').addEventListener('click', () => current && copyLink(current));
+
+  $('detailTags').addEventListener('change', () => {
+    if (!current) return;
+    current.tags = parseTags($('detailTags').value);
+    persist();
+    render();
+  });
+
+  $('deleteBtn').addEventListener('click', () => {
+    if (!current) return;
+    if (!confirm('Delete this GIF from your vault?')) return;
+    const id = current.id;
+    gifs = gifs.filter(g => g.id !== id);
+    persist();
+    blobs.del(id);
+    if (objectUrls.has(id)) { URL.revokeObjectURL(objectUrls.get(id)); objectUrls.delete(id); }
+    current = null;
+    hideSheet();
+    render();
+    toast('Deleted');
+  });
+  $('detailClose').addEventListener('click', () => { $('detailTags').blur(); hideSheet(); });
+
+  // ---------- Backup ----------
+  $('menuBtn').addEventListener('click', () => showSheet($('menuSheet')));
+  $('menuClose').addEventListener('click', hideSheet);
+
+  $('exportBtn').addEventListener('click', async () => {
+    const data = JSON.stringify({ app: 'gif-vault', version: 1, exportedAt: new Date().toISOString(), gifs }, null, 2);
+    const name = `gif-vault-${new Date().toISOString().slice(0, 10)}.json`;
+    const file = new File([data], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+
+  $('importBtn').addEventListener('click', () => $('importFile').click());
+  $('importFile').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const incoming = Array.isArray(data) ? data : data.gifs;
+      if (!Array.isArray(incoming)) throw new Error('bad file');
+      let added = 0;
+      for (const g of incoming) {
+        if (!g || typeof g.link !== 'string') continue;
+        const r = resolve(g.link);
+        if (!r || gifs.some(x => x.link === r.link)) continue;
+        const item = {
+          id: uid(), link: r.link, media: typeof g.media === 'string' ? g.media : r.media, host: r.host,
+          tags: Array.isArray(g.tags) ? parseTags(g.tags.join(',')) : [],
+          createdAt: Number(g.createdAt) || Date.now(), lastUsed: Number(g.lastUsed) || 0, sent: Number(g.sent) || 0,
+        };
+        gifs.push(item);
+        cacheBlob(item);
+        added++;
+      }
+      persist();
+      render();
+      hideSheet();
+      toast(added ? `Imported ${added} GIF${added === 1 ? '' : 's'}` : 'Nothing new to import');
+    } catch {
+      toast("That isn't a GIF Vault backup");
+    }
+  });
+
+  // ---------- Boot ----------
+  render();
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+})();
+</script>
+</body>
+</html>
