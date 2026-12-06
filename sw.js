@@ -1,6 +1,6 @@
 // Keeps the app working offline. Same-origin files are network-first so updates show up right away.
-const CACHE = 'gifvault-v1';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-512.png'];
+const CACHE = 'gifvault-v2';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './lib/gifenc.esm.js', './icons/icon.svg', './icons/icon-180.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));

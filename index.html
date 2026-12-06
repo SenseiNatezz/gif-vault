@@ -131,7 +131,7 @@
     margin-top: 12px; border-radius: 14px; overflow: hidden; background: var(--panel-2);
     min-height: 140px; display: grid; place-items: center; color: var(--muted); font-size: 14px;
   }
-  .preview img { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #000; }
+  .preview img, .preview video { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #000; }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
   .actions .wide { grid-column: span 2; }
   .meta { color: var(--muted); font-size: 12px; margin-top: 10px; word-break: break-all; }
@@ -163,7 +163,7 @@
   <div class="empty" id="empty" hidden>
     <div class="big">🎞️</div>
     <h2>No GIFs yet</h2>
-    <p>Copy a GIF link (GIPHY, Tenor, Imgur, or any .gif URL), then tap <b>Add GIF</b>.</p>
+    <p>Copy a GIF link (GIPHY, Tenor, Imgur, Twitter/X, or any .gif URL), then tap <b>Add GIF</b>.</p>
   </div>
   <div class="empty" id="noResults" hidden>
     <h2>No matches</h2>
@@ -197,8 +197,8 @@
   <div class="grabber"></div>
   <div class="preview" id="detailPreview"></div>
   <div class="actions">
-    <button class="btn primary wide" id="smsBtn">💬 Send in Messages</button>
-    <button class="btn" id="shareBtn">Share…</button>
+    <button class="btn primary wide" id="sendBtn">💬 Send GIF</button>
+    <button class="btn" id="smsBtn">Text the link</button>
     <button class="btn" id="copyBtn">Copy link</button>
   </div>
   <label class="lbl" for="detailTags">Tags</label>
@@ -285,14 +285,90 @@
     } else if (host === 'imgur.com' || host === 'i.imgur.com') {
       const m = path.match(/^\/([A-Za-z0-9]{5,8})(?:\.(?:gifv|gif|mp4|webm))?$/);
       if (m) media = `https://i.imgur.com/${m[1]}.gif`;
+    } else if (/^(?:mobile\.)?(?:twitter|x|fxtwitter|vxtwitter|fixupx)\.com$/.test(host)) {
+      const m = path.match(/\/status(?:es)?\/(\d+)/);
+      if (m) return { link, media: '', host: 'x.com', tweetId: m[1] };
     }
+    if (/\.(?:mp4|webm|mov)$/i.test(new URL(media).pathname)) return { link, media: '', host, videoUrl: media };
     return { link, media, host };
+  }
+
+  // Twitter/X "GIFs" are really short videos. Look up the video behind the tweet.
+  async function findTweetVideo(id) {
+    const r = await fetch(`https://api.fxtwitter.com/status/${id}`);
+    if (!r.ok) throw new Error(r.status === 404 ? "That post is gone or private" : "Couldn't look up that post");
+    const data = await r.json();
+    // Collect every video in the response, whatever shape it comes in.
+    const found = [];
+    (function walk(o) {
+      if (!o || typeof o !== 'object') return;
+      if (Array.isArray(o)) { o.forEach(walk); return; }
+      if (typeof o.url === 'string' && /\.mp4(\?|$)/i.test(o.url)) found.push(o);
+      for (const k in o) if (k !== 'quote') walk(o[k]);
+    })(data);
+    if (!found.length) throw new Error("That post doesn't have a GIF or video");
+    const isGif = v => /gif/i.test(v.type || '') || /tweet_video\//.test(v.url);
+    const pick = found.find(isGif) || found[0];
+    return { url: pick.url, thumb: pick.thumbnail_url || '', isGif: isGif(pick), duration: Number(pick.duration) || 0 };
+  }
+
+  // Turn a short video into a looping GIF, right on the phone.
+  const MAX_SECONDS = 12;
+  async function videoToGif(videoUrl, onProgress) {
+    const { GIFEncoder, quantize, applyPalette } = await import('./lib/gifenc.esm.js');
+    // Twitter's video server refuses requests that say which site they came from.
+    const res = await fetch(videoUrl, { referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error("Couldn't download the video");
+    const src = URL.createObjectURL(await res.blob());
+    try {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = src;
+      await new Promise((ok, fail) => {
+        video.onloadeddata = ok;
+        video.onerror = () => fail(new Error("Couldn't read the video"));
+      });
+
+      const duration = Math.min(video.duration || 0, MAX_SECONDS);
+      if (!duration) throw new Error("Couldn't read the video");
+      const fps = duration > 6 ? 10 : 12;
+      const scale = Math.min(1, 360 / Math.max(video.videoWidth, video.videoHeight));
+      const w = Math.max(2, Math.round(video.videoWidth * scale));
+      const h = Math.max(2, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      const gif = GIFEncoder();
+      const frames = Math.max(1, Math.round(duration * fps));
+      const delay = Math.round(1000 / fps);
+      for (let i = 0; i < frames; i++) {
+        const t = Math.min(i / fps, video.duration - 0.01);
+        await new Promise(ok => {
+          video.onseeked = ok;
+          video.currentTime = t;
+        });
+        ctx.drawImage(video, 0, 0, w, h);
+        const { data } = ctx.getImageData(0, 0, w, h);
+        const palette = quantize(data, 256);
+        gif.writeFrame(applyPalette(data, palette), w, h, { palette, delay });
+        onProgress && onProgress((i + 1) / frames);
+        if (i % 4 === 3) await new Promise(r => setTimeout(r)); // keep the screen responsive
+      }
+      gif.finish();
+      return { blob: new Blob([gif.bytes()], { type: 'image/gif' }), trimmed: video.duration > MAX_SECONDS + 0.5 };
+    } finally {
+      URL.revokeObjectURL(src);
+    }
   }
 
   // Download the GIF so it can be shared as a file (works when the host allows it).
   async function cacheBlob(item) {
     // Tenor's page-link redirect blocks downloads; those GIFs are sent as links instead.
-    if (/^https:\/\/tenor\.com\//.test(item.media)) return null;
+    if (!item.media || /^https:\/\/tenor\.com\//.test(item.media)) return null;
     try {
       const r = await fetch(item.media, { mode: 'cors' });
       if (!r.ok) return null;
@@ -359,7 +435,13 @@
       }
       onFail();
     };
-    img.src = item.media;
+    if (item.local || !item.media) {
+      // GIFs made in the app only exist as the saved file.
+      triedBlob = true;
+      blobUrl(item.id).then(u => { if (u) img.src = u; else onFail(); });
+    } else {
+      img.src = item.media;
+    }
     return img;
   }
   function fallbackCard(item) {
@@ -407,12 +489,45 @@
 
   // ---------- Add ----------
   let pending = null;
+  let previewToken = 0;
+  let busy = false;
+
+  function videoPreview(url, poster) {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.loop = true;
+    v.autoplay = true;
+    v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    if (poster) v.poster = poster;
+    v.src = url;
+    return v;
+  }
 
   function updateAddPreview() {
+    if (busy) return;
+    const token = ++previewToken;
     pending = resolve($('addUrl').value);
     const box = $('addPreview');
-    $('addSave').disabled = !pending;
+    const save = $('addSave');
+    save.disabled = !pending;
+    save.textContent = pending && (pending.tweetId || pending.videoUrl) ? 'Make GIF' : 'Save';
     if (!pending) { box.textContent = $('addUrl').value.trim() ? "That doesn't look like a link" : 'The preview shows up here'; return; }
+    if (pending.tweetId) {
+      box.textContent = 'Finding the GIF in that post…';
+      save.disabled = true;
+      findTweetVideo(pending.tweetId).then(v => {
+        if (token !== previewToken) return;
+        pending.videoUrl = v.url;
+        box.replaceChildren(videoPreview(v.url, v.thumb));
+        save.disabled = false;
+        if (!v.isGif) toast(v.duration > MAX_SECONDS ? `That's a video. The GIF will be its first ${MAX_SECONDS} seconds.` : "That's a video, but it can still become a GIF");
+      }).catch(e => {
+        if (token === previewToken) box.textContent = e.message || "Couldn't look up that post";
+      });
+      return;
+    }
+    if (pending.videoUrl) { box.replaceChildren(videoPreview(pending.videoUrl)); return; }
     const img = new Image();
     img.alt = 'Preview';
     img.onerror = () => { box.textContent = "Can't preview this one, but you can still save the link."; };
@@ -439,20 +554,43 @@
     }
   });
   $('addCancel').addEventListener('click', hideSheet);
-  $('addSave').addEventListener('click', () => {
-    if (!pending) return;
-    const dupe = gifs.find(g => g.link === pending.link || g.media === pending.media);
+  $('addSave').addEventListener('click', async () => {
+    if (!pending || busy) return;
+    const p = pending;
+    const dupe = gifs.find(g => g.link === p.link || (p.media && g.media === p.media));
     if (dupe) { hideSheet(); toast('Already saved'); setTimeout(() => openDetail(dupe.id), 250); return; }
     const item = {
-      id: uid(), link: pending.link, media: pending.media, host: pending.host,
+      id: uid(), link: p.link, media: p.media, host: p.host,
       tags: parseTags($('addTags').value), createdAt: Date.now(), lastUsed: 0, sent: 0,
     };
+    let note = 'Saved ✨';
+    if (p.videoUrl) {
+      const btn = $('addSave');
+      busy = true;
+      btn.disabled = true;
+      $('addCancel').disabled = true;
+      btn.textContent = 'Making GIF…';
+      try {
+        const { blob, trimmed } = await videoToGif(p.videoUrl, f => { btn.textContent = `Making GIF… ${Math.round(f * 100)}%`; });
+        await blobs.set(item.id, blob);
+        item.local = true;
+        note = trimmed ? `GIF saved (first ${MAX_SECONDS} seconds) ✨` : 'GIF made and saved ✨';
+      } catch (e) {
+        toast(e.message || "Couldn't make the GIF");
+        return;
+      } finally {
+        busy = false;
+        btn.disabled = false;
+        $('addCancel').disabled = false;
+        btn.textContent = 'Make GIF';
+      }
+    }
     gifs.push(item);
     persist();
     render();
     hideSheet();
-    toast('Saved ✨');
-    cacheBlob(item);
+    toast(note);
+    if (!item.local) cacheBlob(item);
   });
 
   // ---------- Detail ----------
@@ -471,11 +609,17 @@
     $('detailMeta').textContent = `Saved ${added}` + (current.sent ? ` · sent ${current.sent}×` : '') + ` · ${current.link}`;
     showSheet($('detailSheet'));
 
-    // Have the file ready in memory before Share is tapped: iOS only opens
+    // Have the file ready in memory before Send is tapped: iOS only opens
     // the share sheet if it's called right away from the tap.
     const item = current;
+    const send = $('sendBtn');
+    send.disabled = true;
+    send.textContent = '💬 Getting GIF ready…';
     const blob = (await blobs.get(item.id)) || (await cacheBlob(item));
-    if (current === item) currentBlob = blob || null;
+    if (current !== item) return;
+    currentBlob = blob || null;
+    send.disabled = false;
+    send.textContent = '💬 Send GIF';
   }
 
   function markSent(item) {
@@ -485,30 +629,30 @@
     render();
   }
 
-  $('smsBtn').addEventListener('click', () => {
-    if (!current) return;
-    markSent(current);
+  function textLink(item) {
+    markSent(item);
     // iOS format for a new message with a prefilled body.
-    window.location.href = 'sms:&body=' + encodeURIComponent(current.link);
-  });
+    window.location.href = 'sms:&body=' + encodeURIComponent(item.link);
+  }
+  $('smsBtn').addEventListener('click', () => current && textLink(current));
 
-  $('shareBtn').addEventListener('click', async () => {
+  // Send the GIF file itself through the share sheet (pick Messages there),
+  // so it arrives as a real GIF instead of a link.
+  $('sendBtn').addEventListener('click', async () => {
     if (!current) return;
     const item = current;
     if (currentBlob && navigator.canShare) {
       const ext = (currentBlob.type.split('/')[1] || 'gif').replace('jpeg', 'jpg');
-      const file = new File([currentBlob], `${item.tags[0] || 'gif'}.${ext}`, { type: currentBlob.type || 'image/gif' });
+      const name = (item.tags[0] || 'gif').replace(/[^\w-]+/g, '-') + '.' + ext;
+      const file = new File([currentBlob], name, { type: currentBlob.type || 'image/gif' });
       if (navigator.canShare({ files: [file] })) {
         try { await navigator.share({ files: [file] }); markSent(item); return; }
         catch (e) { if (e.name === 'AbortError') return; }
       }
     }
-    if (navigator.share) {
-      try { await navigator.share({ url: item.link }); markSent(item); }
-      catch (e) { /* cancelled */ }
-      return;
-    }
-    copyLink(item);
+    if (item.local) { toast("Couldn't open the share sheet"); return; }
+    // No file available (e.g. Tenor page links): text the link instead.
+    textLink(item);
   });
 
   async function copyLink(item) {
@@ -544,7 +688,17 @@
   $('menuClose').addEventListener('click', hideSheet);
 
   $('exportBtn').addEventListener('click', async () => {
-    const data = JSON.stringify({ app: 'gif-vault', version: 1, exportedAt: new Date().toISOString(), gifs }, null, 2);
+    // GIFs made in the app exist only as files, so those go into the backup too.
+    const out = [];
+    for (const g of gifs) {
+      const copy = { ...g };
+      if (g.local) {
+        const b = await blobs.get(g.id);
+        if (b) copy.gifData = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); });
+      }
+      out.push(copy);
+    }
+    const data = JSON.stringify({ app: 'gif-vault', version: 2, exportedAt: new Date().toISOString(), gifs: out });
     const name = `gif-vault-${new Date().toISOString().slice(0, 10)}.json`;
     const file = new File([data], name, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -572,12 +726,17 @@
         const r = resolve(g.link);
         if (!r || gifs.some(x => x.link === r.link)) continue;
         const item = {
-          id: uid(), link: r.link, media: typeof g.media === 'string' ? g.media : r.media, host: r.host,
+          id: uid(), link: r.link, media: typeof g.media === 'string' ? g.media : (r.media || ''), host: r.host,
           tags: Array.isArray(g.tags) ? parseTags(g.tags.join(',')) : [],
           createdAt: Number(g.createdAt) || Date.now(), lastUsed: Number(g.lastUsed) || 0, sent: Number(g.sent) || 0,
         };
+        if (typeof g.gifData === 'string' && g.gifData.startsWith('data:image/')) {
+          await blobs.set(item.id, await (await fetch(g.gifData)).blob());
+          item.local = true;
+        } else {
+          cacheBlob(item);
+        }
         gifs.push(item);
-        cacheBlob(item);
         added++;
       }
       persist();
